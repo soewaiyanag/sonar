@@ -6,12 +6,17 @@ struct KeyEvent {
     let isDown: Bool
     let flags: CGEventFlags
     let isRepeat: Bool
+    /// Only filled while an effect needs it (Letter pop); used for the instant it is drawn, never stored.
+    let character: String?
 }
 
 /// Privacy: the tap is `.listenOnly` (cannot block or alter events) and only ever reads the
 /// virtual keycode and modifier flags. It never reads the typed character.
 final class KeyTap {
     var onKey: ((KeyEvent) -> Void)?
+    var wantsCharacter = false
+
+    private static let maxCharacterLength = 4
 
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
@@ -57,9 +62,18 @@ final class KeyTap {
             guard !IsSecureEventInputEnabled() else { return }
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-            onKey?(KeyEvent(keyCode: code, isDown: type == .keyDown, flags: event.flags, isRepeat: isRepeat))
+            onKey?(KeyEvent(keyCode: code, isDown: type == .keyDown, flags: event.flags,
+                            isRepeat: isRepeat, character: type == .keyDown ? character(of: event) : nil))
         default:
             break
         }
+    }
+
+    private func character(of event: CGEvent) -> String? {
+        guard wantsCharacter else { return nil }
+        var buffer = [UniChar](repeating: 0, count: Self.maxCharacterLength)
+        var length = 0
+        event.keyboardGetUnicodeString(maxStringLength: buffer.count, actualStringLength: &length, unicodeString: &buffer)
+        return String(utf16CodeUnits: buffer, count: length)
     }
 }

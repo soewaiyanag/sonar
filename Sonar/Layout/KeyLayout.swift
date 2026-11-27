@@ -22,10 +22,11 @@ enum KeyLayout {
     private static let deleteCentre = 13.75
     private static let returnCentre = 13.625
     private static let spaceCentre = 7.0
-    private static let tabKeyCode = 48
-    private static let deleteKeyCode = 51
-    private static let returnKeyCode = 36
-    private static let spaceKeyCode = 49
+    static let tabKeyCode = 48
+    static let deleteKeyCode = 51
+    static let returnKeyCode = 36
+    static let spaceKeyCode = 49
+    static let keypadEnterKeyCode = 76
 
     private static let centres: [Int: Double] = {
         var table: [Int: Double] = [
