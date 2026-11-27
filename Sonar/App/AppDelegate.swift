@@ -6,14 +6,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let keyTap = KeyTap()
     private var onboardingWindow: NSWindow?
-    private lazy var previewWindow = PreviewWindow()
+    private let touchBar = SystemTouchBar()
+    private let toggleItem = NSMenuItem(title: "Show on Touch Bar", action: nil, keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
+        touchBar.onToggle = { [weak self] in self?.updateToggleItem() }
+        touchBar.installControlStripButton()
+        touchBar.show()
+        updateToggleItem()
         keyTap.onKey = { [weak self] event in
             guard event.isDown, !event.isRepeat,
                   let fraction = KeyLayout.position(forKeyCode: event.keyCode) else { return }
-            self?.previewWindow.effectView.ping(atFraction: fraction)
+            self?.touchBar.effectView.ping(atFraction: fraction)
         }
         // Event-driven: re-check permission when the user returns from System Settings.
         NotificationCenter.default.addObserver(
@@ -28,7 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
-        menu.addItem(withTitle: "Touch Bar Preview", action: #selector(showPreview), keyEquivalent: "").target = self
+        toggleItem.action = #selector(toggleTouchBar)
+        toggleItem.target = self
+        menu.addItem(toggleItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Permissions…", action: #selector(showOnboarding), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -44,10 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func showPreview() {
-        NSApp.activate(ignoringOtherApps: true)
-        previewWindow.center()
-        previewWindow.makeKeyAndOrderFront(nil)
+    @objc private func toggleTouchBar() {
+        touchBar.toggle()
+        updateToggleItem()
+    }
+
+    private func updateToggleItem() {
+        toggleItem.state = touchBar.isShown ? .on : .off
     }
 
     @objc private func showOnboarding() {

@@ -15,6 +15,7 @@ targets:
         ARCHS: arm64
         ONLY_ACTIVE_ARCH: YES
         SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Sonar/TouchBar/Sonar-Bridging-Header.h
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSUIElement: YES
         INFOPLIST_KEY_CFBundleDisplayName: Sonar
