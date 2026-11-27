@@ -1,13 +1,20 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let keyTap = KeyTap()
-    private var onboardingWindow: NSWindow?
-    private let touchBar = SystemTouchBar()
     private let toggleItem = NSMenuItem(title: "Show on Touch Bar", action: nil, keyEquivalent: "")
+    private let pauseItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let keyTap = KeyTap()
+    private let touchBar = SystemTouchBar()
+    private let prefs = Preferences.shared
+    private var onboardingWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var cancellables = Set<AnyCancellable>()
+
+    private static let calibrationShiftKey = CGEventFlags.maskShift
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -15,15 +22,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         touchBar.installControlStripButton()
         touchBar.show()
         updateToggleItem()
-        keyTap.onKey = { [weak self] event in
-            self?.touchBar.effectView.handle(event, style: Preferences.effectStyle)
+
+        keyTap.onKey = { [weak self] event in self?.handle(event) }
+        prefs.onNudge = { [weak self] code in
+            guard let fraction = KeyLayout.position(forKeyCode: code) else { return }
+            self?.touchBar.effectView.previewPing(atFraction: fraction)
         }
-        keyTap.wantsCharacter = Preferences.effectStyle == .letterPop
+        prefs.$effectStyle.receive(on: DispatchQueue.main)
+            .sink { [weak self] style in self?.keyTap.wantsCharacter = style == .letterPop }
+            .store(in: &cancellables)
+        prefs.$isPaused.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+
         // Event-driven: re-check permission when the user returns from System Settings.
         NotificationCenter.default.addObserver(
             self, selector: #selector(refresh), name: NSApplication.didBecomeActiveNotification, object: nil)
         refresh()
-        if !keyTap.isRunning { showOnboarding() }
+        if !Permissions.inputMonitoringGranted { showOnboarding() }
+    }
+
+    private func handle(_ event: KeyEvent) {
+        if prefs.calibrating, event.isDown, calibrate(event) { return }
+        touchBar.effectView.handle(event)
+    }
+
+    /// Returns true when the key was consumed as a nudge.
+    private func calibrate(_ event: KeyEvent) -> Bool {
+        let direction: Double
+        switch event.keyCode {
+        case KeyLayout.leftArrowKeyCode: direction = -1
+        case KeyLayout.rightArrowKeyCode: direction = 1
+        default:
+            if KeyLayout.position(forKeyCode: event.keyCode) != nil { prefs.lastKeyCode = event.keyCode }
+            return false
+        }
+        guard let code = prefs.lastKeyCode else { return true }
+        let step = event.flags.contains(Self.calibrationShiftKey) ? PreferenceRange.coarseNudgePoints : PreferenceRange.nudgePoints
+        prefs.nudge(code, byPoints: direction * step)
+        return true
     }
 
     private func buildMenu() {
@@ -32,21 +69,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
+        menu.addItem(.separator())
         toggleItem.action = #selector(toggleTouchBar)
         toggleItem.target = self
         menu.addItem(toggleItem)
-        let styleMenu = NSMenu()
-        for style in EffectStyle.allCases {
-            let item = NSMenuItem(title: style.title, action: #selector(selectStyle(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = style
-            item.state = style == Preferences.effectStyle ? .on : .off
-            styleMenu.addItem(item)
-        }
-        let styleItem = NSMenuItem(title: "Effect", action: nil, keyEquivalent: "")
-        styleItem.submenu = styleMenu
-        menu.addItem(styleItem)
+        pauseItem.action = #selector(togglePause)
+        pauseItem.target = self
+        menu.addItem(pauseItem)
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Permissions…", action: #selector(showOnboarding), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Sonar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -54,40 +85,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func refresh() {
-        if Permissions.inputMonitoringGranted { keyTap.start() } else { keyTap.stop() }
-        statusLine.title = keyTap.isRunning ? "Listening for keys" : "Needs Input Monitoring permission"
+        if Permissions.inputMonitoringGranted && !prefs.isPaused { keyTap.start() } else { keyTap.stop() }
+        statusLine.title = prefs.isPaused ? "Paused"
+            : keyTap.isRunning ? "Listening for keys" : "Needs Input Monitoring permission"
+        pauseItem.title = prefs.isPaused ? "Resume" : "Pause"
         if let window = onboardingWindow {
-            window.contentViewController = NSHostingController(rootView: OnboardingView(granted: keyTap.isRunning))
+            window.contentViewController = NSHostingController(
+                rootView: OnboardingView(granted: Permissions.inputMonitoringGranted))
         }
     }
+
+    @objc private func togglePause() { prefs.isPaused.toggle() }
 
     @objc private func toggleTouchBar() {
         touchBar.toggle()
         updateToggleItem()
     }
 
-    @objc private func selectStyle(_ sender: NSMenuItem) {
-        guard let style = sender.representedObject as? EffectStyle else { return }
-        Preferences.effectStyle = style
-        keyTap.wantsCharacter = style == .letterPop
-        sender.menu?.items.forEach { $0.state = $0 == sender ? .on : .off }
-    }
-
     private func updateToggleItem() {
         toggleItem.state = touchBar.isShown ? .on : .off
     }
 
+    @objc private func showSettings() {
+        settingsWindow = present(settingsWindow, title: "Sonar Settings", content: SettingsView())
+    }
+
     @objc private func showOnboarding() {
-        if onboardingWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(
-                rootView: OnboardingView(granted: keyTap.isRunning)))
-            window.title = "Sonar"
+        onboardingWindow = present(
+            onboardingWindow, title: "Sonar", content: OnboardingView(granted: Permissions.inputMonitoringGranted))
+    }
+
+    private func present<Content: View>(_ existing: NSWindow?, title: String, content: Content) -> NSWindow {
+        let window = existing ?? {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+            window.title = title
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
-            onboardingWindow = window
-        }
+            window.center()
+            return window
+        }()
         NSApp.activate(ignoringOtherApps: true)
-        onboardingWindow?.center()
-        onboardingWindow?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
+        return window
     }
 }

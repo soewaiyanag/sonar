@@ -83,8 +83,8 @@ private enum Sweep { case wave, radar }
 
 /// Draws effects with Core Animation only. Nothing runs between keystrokes: no timer, no display link.
 final class EffectView: NSView {
-    private static let color = NSColor(red: 0.15, green: 1.0, blue: 0.45, alpha: 1)
     private static let contentsScale: CGFloat = 2
+    private static let centreFraction = 0.5
 
     private lazy var shapes = LayerPool(capacity: EffectLimits.maxShapeLayers, parent: layer!) {
         let layer = CAShapeLayer()
@@ -104,6 +104,9 @@ final class EffectView: NSView {
         return layer
     }
 
+    // Set per keystroke before drawing, so each effect picks up the theme color for its position.
+    private var color = NSColor.green
+    private var lite = false
     private var lastEffect: [Lease] = []
     private var holdTimers: [Int: DispatchWorkItem] = [:]
     private var held: [Int: Lease] = [:]
@@ -122,24 +125,37 @@ final class EffectView: NSView {
 
     // MARK: Key handling
 
-    func handle(_ event: KeyEvent, style: EffectStyle) {
+    func handle(_ event: KeyEvent) {
         guard event.isDown else { return endHold(keyCode: event.keyCode) }
         guard !event.isRepeat else { return }
-        let intensity = event.flags.contains(.maskShift) ? Intensity.shift : Intensity.normal
+        let prefs = Preferences.shared
+        lite = PowerMonitor.shared.isSaving
+        let style = lite ? EffectStyle.ping : prefs.effectStyle
+        let shift = event.flags.contains(.maskShift) ? Intensity.shift : Intensity.normal
+        let intensity = shift * CGFloat(prefs.effectSize)
 
         switch event.keyCode {
         case KeyLayout.deleteKeyCode:
             rewindLastEffect()
         case KeyLayout.spaceKeyCode:
+            color = prefs.color(atFraction: Self.centreFraction)
             lastEffect = [sweep(.wave, intensity)].compactMap { $0 }
         case KeyLayout.returnKeyCode, KeyLayout.keypadEnterKeyCode:
+            color = prefs.color(atFraction: Self.centreFraction)
             lastEffect = [sweep(.radar, intensity)].compactMap { $0 }
         default:
             guard let fraction = KeyLayout.position(forKeyCode: event.keyCode) else { return }
             let x = CGFloat(fraction) * TouchBarMetrics.width
+            color = prefs.color(atFraction: fraction)
             lastEffect = run(style, x: x, intensity: intensity, character: event.character)
-            scheduleHold(keyCode: event.keyCode, x: x, intensity: intensity)
+            if !lite { scheduleHold(keyCode: event.keyCode, x: x, intensity: intensity) }
         }
+    }
+
+    /// Calibration feedback: a plain ping at a key's current position.
+    func previewPing(atFraction fraction: Double) {
+        color = Preferences.shared.color(atFraction: fraction)
+        lastEffect = ping(x: CGFloat(fraction) * TouchBarMetrics.width, intensity: 1)
     }
 
     private func run(_ style: EffectStyle, x: CGFloat, intensity k: CGFloat, character: String?) -> [Lease] {
@@ -155,10 +171,11 @@ final class EffectView: NSView {
     // MARK: Effects
 
     private func ping(x: CGFloat, intensity k: CGFloat) -> [Lease] {
-        [(0.0, Float(1)), (PingStyle.echoDelay, PingStyle.echoOpacity)].compactMap { delay, opacity in
+        let rings = [(0.0, Float(1)), (PingStyle.echoDelay, PingStyle.echoOpacity)]
+        return rings.prefix(lite ? 1 : rings.count).compactMap { delay, opacity in
             guard let lease = shapes.acquire() else { return nil }
             let diameter = PingStyle.ringRadius * 2
-            prepare(lease, size: diameter, x: x, fill: nil, stroke: Self.color, lineWidth: PingStyle.lineWidth * k)
+            prepare(lease, size: diameter, x: x, fill: nil, stroke: color, lineWidth: PingStyle.lineWidth * k)
             play(lease, [Track(keyPath: "transform.scale", from: PingStyle.startScale, to: k),
                          Track(keyPath: "opacity", from: opacity, to: 0)],
                  duration: PingStyle.duration, delay: delay)
@@ -169,7 +186,7 @@ final class EffectView: NSView {
     private func glow(x: CGFloat, intensity k: CGFloat) -> [Lease] {
         [(GlowStyle.coreRadius, GlowStyle.coreAlpha), (GlowStyle.haloRadius, GlowStyle.haloAlpha)].compactMap { radius, alpha in
             guard let lease = shapes.acquire() else { return nil }
-            prepare(lease, size: radius * 2 * k, x: x, fill: Self.color.withAlphaComponent(min(1, alpha * k)))
+            prepare(lease, size: radius * 2 * k, x: x, fill: color.withAlphaComponent(min(1, alpha * k)))
             play(lease, [Track(keyPath: "transform.scale", from: GlowStyle.startScale, to: GlowStyle.endScale),
                          Track(keyPath: "opacity", from: 1, to: 0)],
                  duration: GlowStyle.duration)
@@ -186,7 +203,7 @@ final class EffectView: NSView {
         CATransaction.setDisableActions(true)
         text.string = character
         text.fontSize = fontSize
-        text.foregroundColor = Self.color.cgColor
+        text.foregroundColor = color.cgColor
         text.bounds = CGRect(x: 0, y: 0, width: LetterStyle.boxWidth, height: fontSize * LetterStyle.heightPerPoint)
         CATransaction.commit()
         let start = CGPoint(x: x, y: TouchBarMetrics.midY)
@@ -202,7 +219,7 @@ final class EffectView: NSView {
         let start = CGPoint(x: x, y: TouchBarMetrics.midY)
         return (0..<count).compactMap { index in
             guard let lease = shapes.acquire() else { return nil }
-            prepare(lease, size: SparkStyle.dotDiameter, x: x, fill: Self.color)
+            prepare(lease, size: SparkStyle.dotDiameter, x: x, fill: color)
             let angle = 2 * Double.pi * (Double(index) + Double.random(in: 0..<1)) / Double(count)
             let distance = SparkStyle.distance * k * .random(in: SparkStyle.minDistanceFraction...1)
             let end = CGPoint(x: x + distance * CGFloat(cos(angle)),
@@ -223,12 +240,12 @@ final class EffectView: NSView {
         CATransaction.setDisableActions(true)
         shape.bounds = CGRect(x: 0, y: 0, width: width, height: height)
         shape.path = CGPath(rect: shape.bounds, transform: nil)
-        shape.fillColor = Self.color.cgColor
+        shape.fillColor = color.cgColor
         shape.strokeColor = nil
         shape.anchorPoint = CGPoint(x: 0.5, y: 0)
         shape.position = CGPoint(x: x, y: 0)
         CATransaction.commit()
-        let peak = k > 1 ? 1 : CGFloat.random(in: EqualizerStyle.minHeightFraction...1)
+        let peak = CGFloat.random(in: min(1, EqualizerStyle.minHeightFraction * k)...1)
         play(lease, [Track(keyPath: "transform.scale.y", from: 0, to: peak, autoreverses: true)],
              duration: EqualizerStyle.duration)
         return [lease]
@@ -239,10 +256,10 @@ final class EffectView: NSView {
         let clear = NSColor.clear.cgColor
         let (width, colors, duration, timing): (CGFloat, [CGColor], CFTimeInterval, CAMediaTimingFunctionName) = switch kind {
         case .wave: (SweepStyle.waveWidth,
-                     [clear, Self.color.withAlphaComponent(min(1, SweepStyle.waveAlpha * k)).cgColor, clear],
+                     [clear, color.withAlphaComponent(min(1, SweepStyle.waveAlpha * k)).cgColor, clear],
                      SweepStyle.waveDuration, .easeInEaseOut)
         case .radar: (SweepStyle.radarWidth,
-                      [clear, Self.color.withAlphaComponent(min(1, SweepStyle.radarAlpha * k)).cgColor],
+                      [clear, color.withAlphaComponent(min(1, SweepStyle.radarAlpha * k)).cgColor],
                       SweepStyle.radarDuration, .linear)
         }
         CATransaction.begin()
@@ -276,7 +293,11 @@ final class EffectView: NSView {
 
     private func scheduleHold(keyCode: Int, x: CGFloat, intensity k: CGFloat) {
         holdTimers[keyCode]?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.startHold(keyCode: keyCode, x: x, intensity: k) }
+        let held = color
+        let work = DispatchWorkItem { [weak self] in
+            self?.color = held
+            self?.startHold(keyCode: keyCode, x: x, intensity: k)
+        }
         holdTimers[keyCode] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + HoldStyle.threshold, execute: work)
     }
@@ -285,7 +306,7 @@ final class EffectView: NSView {
         holdTimers[keyCode] = nil
         guard let lease = shapes.acquire() else { return }
         prepare(lease, size: GlowStyle.haloRadius * 2 * k, x: x,
-                fill: Self.color.withAlphaComponent(min(1, GlowStyle.coreAlpha * k)))
+                fill: color.withAlphaComponent(min(1, GlowStyle.coreAlpha * k)))
         play(lease, [Track(keyPath: "opacity", from: 0, to: 1)], duration: GlowStyle.holdFadeIn, autoRelease: false)
         lease.release(after: HoldStyle.maxDuration)
         held[keyCode] = lease
@@ -317,6 +338,8 @@ final class EffectView: NSView {
 
     private func play(_ lease: Lease, _ tracks: [Track], duration: CFTimeInterval, delay: CFTimeInterval = 0,
                       timing: CAMediaTimingFunctionName = .easeOut, autoRelease: Bool = true) {
+        let speed = CFTimeInterval(Preferences.shared.fadeSpeed)
+        let duration = duration / speed, delay = delay / speed
         lease.tracks = tracks
         let group = CAAnimationGroup()
         group.animations = tracks.map { track in
