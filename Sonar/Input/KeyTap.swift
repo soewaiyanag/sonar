@@ -5,6 +5,7 @@ struct KeyEvent {
     let keyCode: Int
     let isDown: Bool
     let flags: CGEventFlags
+    let isRepeat: Bool
 }
 
 /// Privacy: the tap is `.listenOnly` (cannot block or alter events) and only ever reads the
@@ -55,7 +56,8 @@ final class KeyTap {
         case .keyDown, .keyUp:
             guard !IsSecureEventInputEnabled() else { return }
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            onKey?(KeyEvent(keyCode: code, isDown: type == .keyDown, flags: event.flags))
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            onKey?(KeyEvent(keyCode: code, isDown: type == .keyDown, flags: event.flags, isRepeat: isRepeat))
         default:
             break
         }
