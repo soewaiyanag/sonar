@@ -1,0 +1,25 @@
+name: Sonar
+options:
+  bundleIdPrefix: dev.sonar
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  Sonar:
+    type: application
+    platform: macOS
+    sources: [Sonar]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sonar.Sonar
+        PRODUCT_NAME: Sonar
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: YES
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Sonar
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
