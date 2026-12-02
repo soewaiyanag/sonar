@@ -1,12 +1,12 @@
 import AppKit
 
 enum EffectStyle: String, CaseIterable, Identifiable {
-    case ping, glow, letterPop, spark, equalizer
+    case bloom, glow, letterPop, spark, equalizer
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .ping: "Ping"
+        case .bloom: "Bloom"
         case .glow: "Glow"
         case .letterPop: "Letter pop"
         case .spark: "Spark"
@@ -16,11 +16,12 @@ enum EffectStyle: String, CaseIterable, Identifiable {
 }
 
 enum ColorTheme: String, CaseIterable, Identifiable {
-    case sonarGreen, rainbow, neon, redBlue
+    case aurora, sonarGreen, rainbow, neon, redBlue
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .aurora: "Aurora"
         case .sonarGreen: "Sonar green"
         case .rainbow: "Rainbow by position"
         case .neon: "Single neon color"
@@ -37,6 +38,9 @@ enum PreferenceRange {
 }
 
 private enum Palette {
+    static let auroraCyan = NSColor(red: 0.0, green: 0.9, blue: 1.0, alpha: 1)
+    static let auroraViolet = NSColor(red: 0.55, green: 0.45, blue: 1.0, alpha: 1)
+    static let auroraMagenta = NSColor(red: 1.0, green: 0.15, blue: 0.65, alpha: 1)
     static let sonarGreen = NSColor(red: 0.15, green: 1.0, blue: 0.45, alpha: 1)
     static let red = NSColor(red: 1.0, green: 0.15, blue: 0.25, alpha: 1)
     static let blue = NSColor(red: 0.2, green: 0.45, blue: 1.0, alpha: 1)
@@ -68,8 +72,8 @@ final class Preferences: ObservableObject {
     var onNudge: ((Int) -> Void)?
 
     private init() {
-        effectStyle = defaults.string(forKey: Key.style).flatMap(EffectStyle.init) ?? .ping
-        colorTheme = defaults.string(forKey: Key.theme).flatMap(ColorTheme.init) ?? .sonarGreen
+        effectStyle = defaults.string(forKey: Key.style).flatMap(EffectStyle.init) ?? .bloom
+        colorTheme = defaults.string(forKey: Key.theme).flatMap(ColorTheme.init) ?? .aurora
         neonHue = defaults.object(forKey: Key.neonHue) as? Double ?? 0.85
         effectSize = defaults.object(forKey: Key.size) as? Double ?? 1
         fadeSpeed = defaults.object(forKey: Key.fade) as? Double ?? 1
@@ -80,6 +84,10 @@ final class Preferences: ObservableObject {
 
     func color(atFraction fraction: Double) -> NSColor {
         switch colorTheme {
+        case .aurora:
+            fraction < 0.5
+                ? Palette.auroraCyan.blended(withFraction: fraction * 2, of: Palette.auroraViolet) ?? Palette.auroraCyan
+                : Palette.auroraViolet.blended(withFraction: (fraction - 0.5) * 2, of: Palette.auroraMagenta) ?? Palette.auroraViolet
         case .sonarGreen: Palette.sonarGreen
         case .rainbow: NSColor(hue: fraction * Palette.rainbowHueSpan, saturation: 1, brightness: 1, alpha: 1)
         case .neon: NSColor(hue: neonHue, saturation: 1, brightness: 1, alpha: 1)

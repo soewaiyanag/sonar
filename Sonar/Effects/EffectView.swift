@@ -9,7 +9,7 @@ enum TouchBarMetrics {
 enum EffectLimits {
     static let maxShapeLayers = 48
     static let maxTextLayers = 10
-    static let maxGradientLayers = 4
+    static let maxGradientLayers = 24
     static let sparkParticles = 8
 }
 
@@ -18,13 +18,25 @@ enum Intensity {
     static let shift: CGFloat = 1.6
 }
 
-enum PingStyle {
-    static let ringRadius: CGFloat = 60
-    static let lineWidth: CGFloat = 1.5
-    static let startScale: CGFloat = 0.05
-    static let duration: CFTimeInterval = 0.7
-    static let echoDelay: CFTimeInterval = 0.15
-    static let echoOpacity: Float = 0.4
+enum BloomStyle {
+    static let glowStartWidth: CGFloat = 50
+    static let glowMaxWidth: CGFloat = 320
+    static let glowOpacity: Float = 0.9
+    static let glowDuration: CFTimeInterval = 0.95
+    static let coreWidth: CGFloat = 6
+    static let coreHeight: CGFloat = 22
+    static let coreStartScale: CGFloat = 0.02
+    static let coreDuration: CFTimeInterval = 0.35
+    static let whiteMix: CGFloat = 0.7
+    static let holdWidth: CGFloat = 200
+    static let holdOpacity: Float = 0.7
+    static let holdFadeIn: CFTimeInterval = 0.15
+    // Gaussian-like falloff, so the glow has no visible edge.
+    static let falloffAlphas: [CGFloat] = [0, 0.06, 0.3, 1, 0.3, 0.06, 0]
+    static let falloffLocations: [NSNumber] = [0, 0.2, 0.36, 0.5, 0.64, 0.8, 1]
+    // Fast burst that settles slowly, and a slight overshoot so the core pops.
+    static let burstCurve = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+    static let overshootCurve = CAMediaTimingFunction(controlPoints: 0.34, 1.56, 0.64, 1)
 }
 
 enum GlowStyle {
@@ -35,7 +47,6 @@ enum GlowStyle {
     static let startScale: CGFloat = 0.6
     static let endScale: CGFloat = 1.2
     static let duration: CFTimeInterval = 0.5
-    static let holdFadeIn: CFTimeInterval = 0.15
 }
 
 enum LetterStyle {
@@ -105,7 +116,7 @@ final class EffectView: NSView {
     }
 
     // Set per keystroke before drawing, so each effect picks up the theme color for its position.
-    private var color = NSColor.green
+    private var color = NSColor.cyan
     private var lite = false
     private var lastEffect: [Lease] = []
     private var holdTimers: [Int: DispatchWorkItem] = [:]
@@ -130,7 +141,7 @@ final class EffectView: NSView {
         guard !event.isRepeat else { return }
         let prefs = Preferences.shared
         lite = PowerMonitor.shared.isSaving
-        let style = lite ? EffectStyle.ping : prefs.effectStyle
+        let style = lite ? EffectStyle.bloom : prefs.effectStyle
         let shift = event.flags.contains(.maskShift) ? Intensity.shift : Intensity.normal
         let intensity = shift * CGFloat(prefs.effectSize)
 
@@ -138,15 +149,15 @@ final class EffectView: NSView {
         case KeyLayout.deleteKeyCode:
             rewindLastEffect()
         case KeyLayout.spaceKeyCode:
-            color = prefs.color(atFraction: Self.centreFraction)
+            setColors(atFraction: Self.centreFraction)
             lastEffect = [sweep(.wave, intensity)].compactMap { $0 }
         case KeyLayout.returnKeyCode, KeyLayout.keypadEnterKeyCode:
-            color = prefs.color(atFraction: Self.centreFraction)
+            setColors(atFraction: Self.centreFraction)
             lastEffect = [sweep(.radar, intensity)].compactMap { $0 }
         default:
             guard let fraction = KeyLayout.position(forKeyCode: event.keyCode) else { return }
             let x = CGFloat(fraction) * TouchBarMetrics.width
-            color = prefs.color(atFraction: fraction)
+            setColors(atFraction: fraction)
             lastEffect = run(style, x: x, intensity: intensity, character: event.character)
             if !lite { scheduleHold(keyCode: event.keyCode, x: x, intensity: intensity) }
         }
@@ -154,13 +165,13 @@ final class EffectView: NSView {
 
     /// Calibration feedback: a plain ping at a key's current position.
     func previewPing(atFraction fraction: Double) {
-        color = Preferences.shared.color(atFraction: fraction)
-        lastEffect = ping(x: CGFloat(fraction) * TouchBarMetrics.width, intensity: 1)
+        setColors(atFraction: fraction)
+        lastEffect = bloom(x: CGFloat(fraction) * TouchBarMetrics.width, intensity: 1)
     }
 
     private func run(_ style: EffectStyle, x: CGFloat, intensity k: CGFloat, character: String?) -> [Lease] {
         switch style {
-        case .ping: ping(x: x, intensity: k)
+        case .bloom: bloom(x: x, intensity: k)
         case .glow: glow(x: x, intensity: k)
         case .letterPop: letter(character, x: x, intensity: k)
         case .spark: spark(x: x, intensity: k)
@@ -170,17 +181,56 @@ final class EffectView: NSView {
 
     // MARK: Effects
 
-    private func ping(x: CGFloat, intensity k: CGFloat) -> [Lease] {
-        let rings = [(0.0, Float(1)), (PingStyle.echoDelay, PingStyle.echoOpacity)]
-        return rings.prefix(lite ? 1 : rings.count).compactMap { delay, opacity in
-            guard let lease = shapes.acquire() else { return nil }
-            let diameter = PingStyle.ringRadius * 2
-            prepare(lease, size: diameter, x: x, fill: nil, stroke: color, lineWidth: PingStyle.lineWidth * k)
-            play(lease, [Track(keyPath: "transform.scale", from: PingStyle.startScale, to: k),
-                         Track(keyPath: "opacity", from: opacity, to: 0)],
-                 duration: PingStyle.duration, delay: delay)
-            return lease
+    /// Soft glow that spreads from the key while a springy white-hot core pops and fades.
+    private func bloom(x: CGFloat, intensity k: CGFloat) -> [Lease] {
+        var leases: [Lease?] = []
+        if let glow = glowLayer(x: x, width: BloomStyle.glowMaxWidth * k) {
+            play(glow, [Track(keyPath: "transform.scale.x", from: BloomStyle.glowStartWidth / BloomStyle.glowMaxWidth, to: 1,
+                              timing: BloomStyle.burstCurve),
+                        Track(keyPath: "opacity", from: BloomStyle.glowOpacity, to: 0)],
+                 duration: BloomStyle.glowDuration)
+            leases.append(glow)
         }
+        if !lite { leases.append(core(x: x, k: k)) }
+        return leases.compactMap { $0 }
+    }
+
+    private var hotColor: NSColor { color.blended(withFraction: BloomStyle.whiteMix, of: .white) ?? color }
+
+    /// A horizontal gradient layer in the current color, ready to animate.
+    private func glowLayer(x: CGFloat, width: CGFloat) -> Lease? {
+        guard let lease = gradients.acquire(), let gradient = lease.layer as? CAGradientLayer else { return nil }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.bounds = CGRect(x: 0, y: 0, width: width, height: TouchBarMetrics.height)
+        gradient.position = CGPoint(x: x, y: TouchBarMetrics.midY)
+        gradient.colors = BloomStyle.falloffAlphas.map { color.withAlphaComponent($0).cgColor }
+        gradient.locations = BloomStyle.falloffLocations
+        CATransaction.commit()
+        return lease
+    }
+
+    private func core(x: CGFloat, k: CGFloat) -> Lease? {
+        guard let lease = shapes.acquire(), let shape = lease.layer as? CAShapeLayer else { return nil }
+        let width = BloomStyle.coreWidth * k
+        prepareBlock(shape, x: x, y: TouchBarMetrics.midY, width: width,
+                     height: min(TouchBarMetrics.height - 2, BloomStyle.coreHeight * k), fill: hotColor, corner: width / 2)
+        play(lease, [Track(keyPath: "transform.scale.x", from: BloomStyle.coreStartScale, to: 1, timing: BloomStyle.overshootCurve),
+                     Track(keyPath: "opacity", from: 1, to: 0)],
+             duration: BloomStyle.coreDuration)
+        return lease
+    }
+
+    private func prepareBlock(_ shape: CAShapeLayer, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat,
+                              fill: NSColor, corner: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        shape.path = CGPath(roundedRect: shape.bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        shape.fillColor = fill.cgColor
+        shape.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        shape.position = CGPoint(x: x, y: y)
+        CATransaction.commit()
     }
 
     private func glow(x: CGFloat, intensity k: CGFloat) -> [Lease] {
@@ -266,6 +316,7 @@ final class EffectView: NSView {
         CATransaction.setDisableActions(true)
         gradient.bounds = CGRect(x: 0, y: 0, width: width, height: TouchBarMetrics.height)
         gradient.colors = colors
+        gradient.locations = nil
         CATransaction.commit()
         let left = CGPoint(x: -width / 2, y: TouchBarMetrics.midY)
         let right = CGPoint(x: TouchBarMetrics.width + width / 2, y: TouchBarMetrics.midY)
@@ -304,10 +355,9 @@ final class EffectView: NSView {
 
     private func startHold(keyCode: Int, x: CGFloat, intensity k: CGFloat) {
         holdTimers[keyCode] = nil
-        guard let lease = shapes.acquire() else { return }
-        prepare(lease, size: GlowStyle.haloRadius * 2 * k, x: x,
-                fill: color.withAlphaComponent(min(1, GlowStyle.coreAlpha * k)))
-        play(lease, [Track(keyPath: "opacity", from: 0, to: 1)], duration: GlowStyle.holdFadeIn, autoRelease: false)
+        guard let lease = glowLayer(x: x, width: BloomStyle.holdWidth * k) else { return }
+        play(lease, [Track(keyPath: "opacity", from: 0, to: BloomStyle.holdOpacity)],
+             duration: BloomStyle.holdFadeIn, autoRelease: false)
         lease.release(after: HoldStyle.maxDuration)
         held[keyCode] = lease
     }
@@ -322,15 +372,17 @@ final class EffectView: NSView {
 
     // MARK: Helpers
 
-    private func prepare(_ lease: Lease, size: CGFloat, x: CGFloat, fill: NSColor?, stroke: NSColor? = nil, lineWidth: CGFloat = 0) {
+    private func setColors(atFraction fraction: Double) {
+        color = Preferences.shared.color(atFraction: fraction)
+    }
+
+    private func prepare(_ lease: Lease, size: CGFloat, x: CGFloat, fill: NSColor?) {
         guard let shape = lease.layer as? CAShapeLayer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shape.bounds = CGRect(x: 0, y: 0, width: size, height: size)
         shape.path = CGPath(ellipseIn: shape.bounds, transform: nil)
         shape.fillColor = fill?.cgColor
-        shape.strokeColor = stroke?.cgColor
-        shape.lineWidth = lineWidth
         shape.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         shape.position = CGPoint(x: x, y: TouchBarMetrics.midY)
         CATransaction.commit()
@@ -348,7 +400,7 @@ final class EffectView: NSView {
             animation.toValue = track.to
             animation.autoreverses = track.autoreverses
             animation.duration = track.autoreverses ? duration / 2 : duration
-            animation.timingFunction = CAMediaTimingFunction(name: timing)
+            animation.timingFunction = track.timing ?? CAMediaTimingFunction(name: timing)
             animation.fillMode = .both
             return animation
         }

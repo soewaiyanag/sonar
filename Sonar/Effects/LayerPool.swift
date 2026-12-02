@@ -5,6 +5,7 @@ struct Track {
     let from: Any
     let to: Any
     var autoreverses = false
+    var timing: CAMediaTimingFunction?
 }
 
 /// One pooled layer on loan to an effect. `tracks` remember what was animated so Backspace can rewind it.
