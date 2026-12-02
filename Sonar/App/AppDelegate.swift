@@ -35,6 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
 
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.touchBar.represent()
+            }
+        }
+
         // Event-driven: re-check permission when the user returns from System Settings.
         NotificationCenter.default.addObserver(
             self, selector: #selector(refresh), name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -126,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
         return window
     }
 }

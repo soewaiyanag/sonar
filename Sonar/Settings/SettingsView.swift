@@ -6,6 +6,10 @@ struct SettingsView: View {
     @ObservedObject private var power = PowerMonitor.shared
     @State private var loginError: String?
 
+    // A grouped Form has no intrinsic height, so the window needs an explicit size.
+    private static let windowWidth: CGFloat = 440
+    private static let windowHeight: CGFloat = 640
+
     private var launchAtLogin: Binding<Bool> {
         Binding(
             get: { SMAppService.mainApp.status == .enabled },
@@ -39,8 +43,8 @@ struct SettingsView: View {
             }
             Section("Battery") {
                 Toggle("Battery saver", isOn: $prefs.batterySaver)
-                Text(power.isSaving ? "Active now: simple Ping with fewer layers."
-                     : "On battery or in Low Power Mode, Sonar switches to a simple Ping with fewer layers.")
+                Text(power.isSaving ? "Active now: Bloom with a single layer."
+                     : "On battery or in Low Power Mode, Sonar switches to Bloom with a single layer.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Calibration") {
@@ -55,7 +59,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
+        .frame(width: Self.windowWidth, height: Self.windowHeight)
     }
 
     @ViewBuilder private var calibrationControls: some View {

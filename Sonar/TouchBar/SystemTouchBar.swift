@@ -43,6 +43,13 @@ final class SystemTouchBar: NSObject, NSTouchBarDelegate {
         DFR.setControlStripPresence?(NSTouchBarItem.Identifier.sonarTray.rawValue as NSString, true)
     }
 
+    /// The system can drop a system-modal bar (sleep, lock, another app), so re-present it when asked.
+    func represent() {
+        guard isShown else { return }
+        isShown = false
+        show()
+    }
+
     func show() {
         guard !isShown else { return }
         DFR.setShowsCloseBox?(false)
