@@ -4,10 +4,10 @@ import Foundation
 /// the Touch Bar. All distances are in key units (1u = one standard key width) measured from the
 /// left edge of the 13-inch MacBook Pro keyboard.
 enum KeyLayout {
-    // Measured from a video of a 2020 13-inch MacBook Pro: Esc sits left of the bar, so it starts
+    // Fitted to a video and to in-app calibration of a 2020 13-inch MacBook Pro: Esc sits left of the bar, so it starts
     // part-way along the keyboard. Keys left of it (like `) pin to the bar's left edge.
-    private static let touchBarStartUnits = 1.2
-    private static let touchBarWidthUnits = 13.1
+    private static let touchBarStartUnits = 1.26
+    private static let touchBarWidthUnits = 13.4
 
     // Left edge of each row's first 1u key. The stagger is what makes rows line up like the real keys.
     private static let numberRowOffset = 0.0
